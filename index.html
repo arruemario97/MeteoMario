@@ -8,7 +8,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="assets/meteomario-icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="assets/meteomario-icon-180.png" />
-    <link rel="stylesheet" href="styles.css?v=mareak" />
+    <link rel="stylesheet" href="styles.css?v=picoloro" />
   </head>
   <body>
     <main class="dashboard">
@@ -68,7 +68,23 @@
             <div><span>Koefizientea</span><strong data-tide="coefficient"></strong><span data-tide="coefficient-level"></span></div>
             <div><span>Eguzkia</span><strong data-tide="sun"></strong></div>
           </div>
-          <div class="tide-chart" data-tide="chart" role="img" tabindex="0"></div>
+          <div class="tide-swim">
+            <span>Picoloron bainatzeko ordu egokiak</span>
+            <strong data-tide="windows"></strong>
+            <span data-tide="swim-now"></span>
+          </div>
+          <div class="tide-plot">
+            <div class="tide-scale" data-tide="scale" aria-hidden="true"></div>
+            <div class="tide-scroll" data-tide="scroll">
+              <div class="tide-chart" data-tide="chart" role="img" tabindex="0"></div>
+            </div>
+          </div>
+          <details class="tide-range">
+            <summary>Picoloroko marea-tartea: <span data-tide="range"></span></summary>
+            <label>Gutxienez <input type="range" data-tide="min" min="-2.6" max="2.6" step="0.1" /></label>
+            <label>Gehienez <input type="range" data-tide="max" min="-2.6" max="2.6" step="0.1" /></label>
+            <button type="button" data-tide="reset">Berrezarri</button>
+          </details>
           <ul class="tide-list" data-tide="list"></ul>
           <p class="tide-source">Altuera, itsasoaren batez besteko mailarekiko · Datuak: tablademareas.com</p>
         </div>
@@ -111,6 +127,6 @@
     </main>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
     <script src="app.js?v=pasada"></script>
-    <script src="tides.js?v=mareak"></script>
+    <script src="tides.js?v=picoloro"></script>
   </body>
 </html>

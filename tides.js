@@ -4,22 +4,38 @@
   if (!root) return;
   const part = (name) => root.querySelector(`[data-tide="${name}"]`);
   const chart = part('chart');
+  const scroll = part('scroll');
   const buttons = root.querySelectorAll('[data-tide-day]');
   const zone = 'Europe/Madrid';
   const minute = 60_000;
   const limit = 2.6;
+  // Picoloron bainatzeko marea-tarte lehenetsia, metrotan. Bakoitzak bere gailuan alda dezake.
+  const defaultRange = [0, 2.6];
+  const rangeKey = 'meteomario-picoloro';
+  let range = readRange();
   const levels = { bajo: 'baxua', medio: 'ertaina', alto: 'altua', 'muy alto': 'oso altua' };
   let days = [];
   let extremes = [];
   let selected = 0;
   let pointed = null;
+  let centred = null;
+
+  function readRange() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(rangeKey));
+      if (Array.isArray(saved) && saved.length === 2 && saved.every(Number.isFinite) && saved[0] <= saved[1]) return saved;
+    } catch {
+      // Gordetakorik gabe, tarte lehenetsia.
+    }
+    return [...defaultRange];
+  }
 
   const clock = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: zone });
   const isoDay = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: zone });
   const parts = new Intl.DateTimeFormat('en-CA', {
     year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: zone,
   });
-  const height = (value) => `${value < 0 ? '−' : '+'}${Math.abs(value).toFixed(1).replace('.', ',')} m`;
+  const height = (value) => `${Math.abs(value) < 0.05 ? '' : value < 0 ? '−' : '+'}${Math.abs(value).toFixed(1).replace('.', ',')} m`;
 
   // Donostiako ordua -> une zehatza, udako ordua kontuan hartuta.
   function toTime(date, minutes) {
@@ -40,6 +56,35 @@
     const to = extremes[next];
     const progress = (time - from.time) / (to.time - from.time);
     return from.height + (to.height - from.height) * (1 - Math.cos(Math.PI * progress)) / 2;
+  }
+
+  // Egunez (eguna argitu eta ilundu bitartean) altuera tartearen barruan dagoen uneak.
+  function swimWindows(day) {
+    const windows = [];
+    const last = toTime(day.date, day.sunset);
+    let open = null;
+    for (let time = toTime(day.date, day.sunrise); time <= last; time += minute) {
+      const level = levelAt(time);
+      const good = level !== null && level >= range[0] && level <= range[1];
+      if (good && open) open[1] = time;
+      else if (good) windows.push(open = [time, time]);
+      else open = null;
+    }
+    return windows.filter(([from, to]) => to - from >= 10 * minute);
+  }
+
+  const span = ([from, to]) => `${clock.format(from)}–${clock.format(to)}`;
+
+  function renderSwim(windows, now) {
+    part('windows').textContent = windows.length ? windows.map(span).join('  ·  ') : 'Egunez ez dago ordu egokirik';
+    const current = windows.find(([from, to]) => now >= from && now <= to);
+    const next = windows.find(([from]) => from > now);
+    part('swim-now').textContent = selected !== 0 ? '' :
+      current ? `✓ Orain egokia, ${clock.format(current[1])} arte` :
+      next ? `Hurrengoa ${duration(next[0] - now)} barru` : windows.length ? 'Gaurkoak amaitu dira' : '';
+    part('range').textContent = `${height(range[0])} – ${height(range[1])}`;
+    part('min').value = range[0];
+    part('max').value = range[1];
   }
 
   function svg(name, attributes = {}, text) {
@@ -82,27 +127,38 @@
     }));
   }
 
-  function renderChart(day, tides, now) {
-    const width = Math.max(280, chart.clientWidth);
-    const total = width < 600 ? 250 : 290;
-    const box = { left: 30, right: width - 12, top: 34, bottom: total - 26 };
+  function renderChart(day, tides, windows, now) {
+    // Ordu guztiak irakurtzeko adinako zabalera; txikiagoan, alboetara irristatzen da.
+    const width = Math.max(24 * 40 + 28, scroll.clientWidth);
+    const total = 300;
+    const box = { left: 14, right: width - 14, top: 34, bottom: total - 48 };
     const start = toTime(day.date, 0);
     const end = toTime(shiftDay(day.date, 1), 0);
     const x = (time) => box.left + (time - start) / (end - start) * (box.right - box.left);
     const y = (value) => box.top + (limit - value) / (2 * limit) * (box.bottom - box.top);
     const graphic = svg('svg', { viewBox: `0 0 ${width} ${total}`, width, height: total, 'aria-hidden': 'true' });
+    const scale = svg('svg', { viewBox: `0 0 26 ${total}`, width: 26, height: total });
 
     const sunrise = x(toTime(day.date, day.sunrise));
     const sunset = x(toTime(day.date, day.sunset));
     graphic.append(svg('rect', { class: 'tide-daylight', x: sunrise, y: box.top, width: sunset - sunrise, height: box.bottom - box.top }));
     for (const value of [-2, -1, 0, 1, 2]) {
       graphic.append(svg('line', { class: 'tide-grid', x1: box.left, x2: box.right, y1: y(value), y2: y(value) }));
-      graphic.append(svg('text', { class: 'tide-axis', x: box.left - 8, y: y(value) + 4, 'text-anchor': 'end' }, String(value).replace('-', '−')));
+      scale.append(svg('text', { class: 'tide-axis', x: 18, y: y(value) + 4, 'text-anchor': 'end' }, String(value).replace('-', '−')));
     }
-    const step = width < 600 ? 4 : 2;
-    for (let hour = 0; hour <= 24; hour += step) {
+    part('scale').replaceChildren(scale);
+    for (const [from, to] of windows) {
+      const wide = x(to) - x(from);
+      graphic.append(svg('rect', { class: 'tide-window', x: x(from), y: box.top, width: wide, height: box.bottom - box.top }));
+      graphic.append(svg('rect', { class: 'tide-window-bar', x: x(from), y: box.bottom + 2, width: wide, height: 18, rx: 4 }));
+      if (wide > 74) graphic.append(svg('text', { class: 'tide-window-text', x: x(from) + wide / 2, y: box.bottom + 15, 'text-anchor': 'middle' }, span([from, to])));
+    }
+    for (const value of range) {
+      if (Math.abs(value) < limit) graphic.append(svg('line', { class: 'tide-limit', x1: box.left, x2: box.right, y1: y(value), y2: y(value) }));
+    }
+    for (let hour = 0; hour <= 24; hour += 1) {
       const at = hour === 24 ? end : toTime(day.date, hour * 60);
-      graphic.append(svg('text', { class: 'tide-axis', x: x(at), y: total - 8, 'text-anchor': hour === 24 ? 'end' : 'middle' }, `${hour}h`));
+      graphic.append(svg('text', { class: 'tide-axis', x: x(at), y: total - 8, 'text-anchor': 'middle' }, `${hour}h`));
     }
 
     const points = [];
@@ -135,7 +191,18 @@
       graphic.append(svg('rect', { class: 'tide-pill', x: centre - half, y: 4, width: half * 2, height: 24, rx: 12 }));
       graphic.append(svg('text', { class: 'tide-pill-text', x: centre, y: 20, 'text-anchor': 'middle' }, label));
     }
+    chart.style.width = `${width}px`;
     chart.replaceChildren(graphic);
+    // Hasieran (edo eguna aldatzean) uneko ordua erdian agertzen da.
+    if (centred !== day.date) {
+      centred = day.date;
+      const focus = selected === 0 ? now : toTime(day.date, day.sunrise + 180);
+      scroll.scrollLeft = x(focus) - scroll.clientWidth / 2;
+    }
+    chart.reveal = (at) => {
+      const px = x(at);
+      if (px < scroll.scrollLeft + 40 || px > scroll.scrollLeft + scroll.clientWidth - 40) scroll.scrollLeft = px - scroll.clientWidth / 2;
+    };
     chart.setAttribute('aria-label', `Mareen grafikoa. ${tides.map((tide) =>
       `${tide.type === 'high' ? 'Itsasgora' : 'Itsasbehera'} ${clock.format(tide.time)}, ${height(tide.height)}`).join('. ')}`);
     chart.timeAt = (clientX) => {
@@ -165,7 +232,9 @@
     const tides = extremes.filter(({ date }) => date === day.date);
     renderNow(now);
     renderDay(day, tides);
-    renderChart(day, tides, now);
+    const windows = swimWindows(day);
+    renderSwim(windows, now);
+    renderChart(day, tides, windows, now);
   }
 
   async function load() {
@@ -182,9 +251,10 @@
   }
 
   const point = (time) => { pointed = time; render(); };
-  chart.addEventListener('pointermove', (event) => point(chart.timeAt?.(event.clientX) ?? null));
-  chart.addEventListener('pointerdown', (event) => point(chart.timeAt?.(event.clientX) ?? null));
-  chart.addEventListener('pointerleave', () => point(null));
+  // Saguarekin gainetik pasatuta; ukimen-pantailan sakatuta, irristatzea ez oztopatzeko.
+  chart.addEventListener('pointermove', (event) => { if (event.pointerType === 'mouse') point(chart.timeAt?.(event.clientX) ?? null); });
+  chart.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') point(null); });
+  chart.addEventListener('click', (event) => point(chart.timeAt?.(event.clientX) ?? null));
   chart.addEventListener('blur', () => point(null));
   chart.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { point(null); return; }
@@ -194,18 +264,37 @@
     const [start, end] = chart.range;
     const from = pointed ?? (selected === 0 ? Date.now() : start);
     point(Math.min(end, Math.max(start, from + move * minute)));
+    chart.reveal(pointed);
   });
   buttons.forEach((button) => button.addEventListener('click', () => {
     selected = Number(button.dataset.tideDay);
     pointed = null;
     render();
   }));
+  function setRange(next) {
+    range = next;
+    try { localStorage.setItem(rangeKey, JSON.stringify(range)); } catch { /* Gorde gabe ere balio du. */ }
+    render();
+  }
+  part('min').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    setRange([value, Math.max(value, range[1])]);
+  });
+  part('max').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    setRange([Math.min(value, range[0]), value]);
+  });
+  part('reset').addEventListener('click', () => {
+    range = [...defaultRange];
+    try { localStorage.removeItem(rangeKey); } catch { /* Ez dago zer ezabatu. */ }
+    render();
+  });
   let width = 0;
   new ResizeObserver(() => {
-    if (chart.clientWidth === width) return;
-    width = chart.clientWidth;
+    if (scroll.clientWidth === width) return;
+    width = scroll.clientWidth;
     render();
-  }).observe(chart);
+  }).observe(scroll);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   setInterval(render, 30_000);
   setInterval(load, 30 * minute);
