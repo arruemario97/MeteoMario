@@ -25,6 +25,8 @@ const views = {
   tenis: ['tenis-1.png', 'tenis-2.png'],
   picoloro: ['picoloro-1.png'],
 };
+// Zona que se amplía en cada vista (ancho:alto:x:y, sobre los 1280x720 de la cámara).
+const crops = { picoloro: '256:144:724:234' };
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -135,12 +137,13 @@ async function recordClips(directory) {
     // Todos los recortes salen de una sola lectura: saltar dentro del .ts no es exacto.
     const cuts = [];
     for (const view of Object.keys(views)) {
+      const crop = crops[view] ? `crop=${crops[view]},` : '';
       for (const stay of findStays(sequence, references[view]).slice(-maxClips)) {
         const at = new Date(endedAt - (sequence.length - stay.start) * 1_000);
         const name = `${view}-${at.getTime()}.mp4`;
         cuts.push(
           '-ss', String(stay.start + settleSeconds), '-t', String(clipSeconds),
-          '-an', '-vf', 'fps=15,scale=1280:720,format=yuv420p', '-c:v', 'libx264', '-preset', 'medium', '-crf', '27',
+          '-an', '-vf', `fps=15,${crop}scale=1280:720:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '27',
           '-profile:v', 'high', '-g', '30', '-video_track_timescale', '15360', '-movflags', '+faststart', `${recording}/${name}`,
         );
         found[view].push({ file: name, at: at.toISOString() });
