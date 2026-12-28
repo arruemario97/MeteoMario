@@ -10,6 +10,14 @@ h1 { font-size: clamp(2rem, 8vw, 3.2rem); margin: 0; letter-spacing: -.04em; }
 .brand-title img { flex: 0 0 auto; width: 80px; height: 80px; border: 3px solid #72d2ff; border-radius: 16px; object-fit: cover; box-shadow: 0 6px 18px #0008; }
 .tagline { margin: 6px 0 4px; font-size: 1.125rem; font-weight: 700; color: #e9f6ff; }
 .updated, .section-heading span { color: #9cb4c5; font-size: .875rem; }
+.updated-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; }
+.updated-row .updated { margin: 0; }
+.reload { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; background: #72d2ff; color: #061c2e; font: inherit; font-size: .9375rem; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+.reload:focus-visible { outline: 3px solid #e9f6ff; outline-offset: 2px; }
+.reload:disabled { opacity: .7; cursor: default; }
+.reload.is-loading svg { animation: reload-spin 1s linear infinite; }
+@keyframes reload-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .reload.is-loading svg { animation: none; } }
 .source-status { margin: -4px 2px 10px; color: #9cb4c5; font-size: .8125rem; }
 .is-stale .source-status { display: inline-block; padding: 5px 10px; border-radius: 8px; background: #ffc24b; color: #2b1c00; font-weight: 700; }
 .is-stale .capture-card { outline: 2px solid #ffc24b; }

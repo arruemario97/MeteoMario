@@ -189,6 +189,26 @@ ondarreta.toggle.addEventListener('click', (event) => {
 
 surfButtons.forEach((button) => button.addEventListener('click', () => setSurfForecast(button.dataset.surfMode)));
 
+// Zuzeneko sarbidetik irekitzean nabigatzaileak ez du birkargatzeko botoirik.
+// Lehenik konexioa egiaztatzen da: konexiorik gabe birkargatuz gero, aplikazioa hutsik geratuko litzateke.
+const reloadButton = document.querySelector('#reload');
+const reloadLabel = reloadButton.querySelector('span');
+reloadButton.addEventListener('click', async () => {
+  reloadButton.disabled = true;
+  reloadButton.classList.add('is-loading');
+  reloadLabel.textContent = 'Eguneratzen…';
+  try {
+    const response = await fetch(window.location.href, { cache: 'reload', signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw new Error();
+    window.location.reload();
+  } catch {
+    reloadLabel.textContent = 'Konexiorik ez';
+    setTimeout(() => { reloadLabel.textContent = 'Eguneratu'; }, 4_000);
+    reloadButton.disabled = false;
+    reloadButton.classList.remove('is-loading');
+  }
+});
+
 loadStatus();
 loadClips();
 setInterval(renderFreshness, 60_000);
