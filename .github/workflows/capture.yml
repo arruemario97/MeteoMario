@@ -34,7 +34,16 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npx playwright install --with-deps chromium
-      - run: npm run capture
+      - name: Instalar ffmpeg
+        run: command -v ffmpeg || sudo apt-get install -y --no-install-recommends ffmpeg || true
+      - name: Capturar previsiones y grabar la cámara a la vez
+        run: |
+          npm run clips &
+          clips=$!
+          estado=0
+          npm run capture || estado=1
+          wait "$clips" || estado=1
+          exit "$estado"
       - name: Preparar la web
         run: |
           mkdir _site

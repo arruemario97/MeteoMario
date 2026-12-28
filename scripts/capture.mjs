@@ -1,9 +1,9 @@
 import { chromium } from 'playwright';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { fetchPublished } from './published.mjs';
 
 const output = 'assets/captures';
 const captures = 'assets/captures/.staging';
-const siteUrl = process.env.SITE_URL ?? 'https://arruemario97.github.io/MeteoMario/';
 const sourceTimeout = 120_000;
 const retryBudget = 6 * 60_000;
 const weatherUrl = 'https://weather.com/es-ES/es/gipuzkoa/city/san-sebastian';
@@ -297,28 +297,10 @@ async function attempt(source) {
   for (const file of source.files) await rename(`${captures}/${file}`, `${output}/${file}`);
 }
 
-async function fetchPublished(path) {
-  const url = new URL(`${output}/${path}`, siteUrl);
-  url.searchParams.set('t', Date.now());
-  let lastError;
-  for (let tries = 1; tries <= 3; tries += 1) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-      if (response.status === 404) return null;
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return Buffer.from(await response.arrayBuffer());
-    } catch (error) {
-      lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, tries * 1_000));
-    }
-  }
-  throw new Error(`No se pudo recuperar ${path} de la web publicada: ${lastError.message}`);
-}
-
 // Las capturas no se guardan en git: si una fuente falla se reutiliza lo ya publicado.
 // Un error de red aquí detiene la publicación, para no sustituir la web por otra incompleta.
 async function restorePublished(source, previous) {
-  const images = await Promise.all(source.files.map(fetchPublished));
+  const images = await Promise.all(source.files.map((file) => fetchPublished(`${output}/${file}`)));
   if (images.some((image) => image === null)) return null;
   await Promise.all(source.files.map((file, index) => writeFile(`${output}/${file}`, images[index])));
   return previous?.sources?.[source.id]?.updatedAt ?? previous?.updatedAt ?? null;
@@ -352,7 +334,7 @@ try {
 }
 
 if (failed.length) {
-  const published = await fetchPublished('status.json');
+  const published = await fetchPublished(`${output}/status.json`);
   const previous = published && JSON.parse(published.toString('utf8'));
   for (const source of failed) {
     results[source.id] = { updatedAt: await restorePublished(source, previous), ok: false };

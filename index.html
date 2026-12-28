@@ -8,7 +8,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="assets/meteomario-icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="assets/meteomario-icon-180.png" />
-    <link rel="stylesheet" href="styles.css?v=iturriak" />
+    <link rel="stylesheet" href="styles.css?v=ondarreta" />
   </head>
   <body>
     <main class="dashboard">
@@ -29,8 +29,17 @@
         </div>
         <div class="webcam-grid">
           <article class="webcam-card">
-            <h3>Ondarreta</h3>
-            <video class="webcam" controls autoplay muted playsinline preload="auto" data-stream="https://58f14c0895a20.streamlock.net/camaramar/GIP_ondarreta_169.stream/playlist.m3u8"></video>
+            <div class="webcam-heading">
+              <h3>Ondarreta</h3>
+              <div class="surf-switch" id="ondarreta-switch" role="group" aria-label="Ondarretako ikuspegia" hidden>
+                <button type="button" data-view="tenis" aria-pressed="false">Tenis</button>
+                <button type="button" data-view="live" aria-pressed="true" class="is-active">Zuzenean</button>
+                <button type="button" data-view="picoloro" aria-pressed="false">Picoloro</button>
+              </div>
+            </div>
+            <video id="ondarreta-live" class="webcam" controls autoplay muted playsinline preload="auto" data-stream="https://58f14c0895a20.streamlock.net/camaramar/GIP_ondarreta_169.stream/playlist.m3u8"></video>
+            <video id="ondarreta-clip" class="webcam" controls muted loop playsinline preload="none" hidden></video>
+            <p class="clip-caption" id="ondarreta-caption" hidden></p>
           </article>
           <article class="webcam-card">
             <h3>Zurriola</h3>
@@ -85,6 +94,6 @@
       </section>
     </main>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
-    <script src="app.js?v=iturriak"></script>
+    <script src="app.js?v=ondarreta"></script>
   </body>
 </html>

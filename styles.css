@@ -25,6 +25,12 @@ h3 { font-size: 1rem; margin: 0 0 10px; }
 .webcam-card, .capture-card { overflow: hidden; background: #fff; border-radius: 14px; box-shadow: 0 10px 28px #010b133d; }
 .webcam-card { background: #0e314a; padding: 12px; }
 .webcam { display: block; width: 100%; aspect-ratio: 16 / 9; background: #02090e; border-radius: 8px; object-fit: cover; }
+.webcam[hidden], .surf-switch[hidden], .clip-caption[hidden] { display: none; }
+.webcam-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.webcam-heading h3 { margin: 0; }
+.surf-switch button:disabled { opacity: .45; cursor: default; }
+.clip-caption { margin: 8px 0 0; color: #9cb4c5; font-size: .8125rem; }
+.clip-caption.is-old { color: #ffc24b; font-weight: 700; }
 .capture-grid { display: grid; gap: 12px; }
 .capture-grid--tides { grid-template-columns: minmax(0, .45fr) minmax(0, .55fr); }
 .capture-card { color: #111; }

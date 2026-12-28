@@ -90,6 +90,7 @@ async function loadStatus() {
 }
 
 function playWebcam(video) {
+  if (video.hidden) return;
   video.play().catch(() => {});
 }
 
@@ -118,13 +119,78 @@ function initialiseWebcam(video) {
   }
 }
 
-document.querySelectorAll('.webcam').forEach(initialiseWebcam);
+document.querySelectorAll('.webcam[data-stream]').forEach(initialiseWebcam);
+
+const ondarreta = {
+  live: document.querySelector('#ondarreta-live'),
+  clip: document.querySelector('#ondarreta-clip'),
+  caption: document.querySelector('#ondarreta-caption'),
+  toggle: document.querySelector('#ondarreta-switch'),
+  view: 'live',
+  clips: {},
+};
+
+function renderOndarreta() {
+  const selected = ondarreta.clips[ondarreta.view];
+  if (!selected) ondarreta.view = 'live';
+  const live = ondarreta.view === 'live';
+  ondarreta.toggle.querySelectorAll('button').forEach((button) => {
+    const active = button.dataset.view === ondarreta.view;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+    button.disabled = button.dataset.view !== 'live' && !ondarreta.clips[button.dataset.view];
+  });
+  const changed = ondarreta.live.hidden === live;
+  ondarreta.live.hidden = !live;
+  ondarreta.clip.hidden = live;
+  ondarreta.caption.hidden = live;
+  if (live) {
+    ondarreta.clip.pause();
+    if (changed) playWebcam(ondarreta.live);
+    return;
+  }
+  ondarreta.live.pause();
+  const last = new Date(selected.clips.at(-1).at);
+  const url = new URL(`assets/clips/${selected.video}`, window.location.href);
+  url.searchParams.set('updated', last.getTime());
+  if (ondarreta.clip.src !== url.href) {
+    ondarreta.clip.src = url.href;
+    playWebcam(ondarreta.clip);
+  } else if (changed) playWebcam(ondarreta.clip);
+  const time = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+  const age = Date.now() - last.getTime();
+  ondarreta.caption.textContent = `Grabatutako zatiak: ${selected.clips.map(({ at }) => time.format(new Date(at))).join(' · ')} (azkena ${formatAge(age)})`;
+  ondarreta.caption.classList.toggle('is-old', age > STALE_AFTER);
+}
+
+async function loadClips() {
+  try {
+    const response = await fetch('assets/clips/clips.json', { cache: 'no-store' });
+    if (!response.ok) return;
+    ondarreta.clips = await response.json();
+    ondarreta.toggle.hidden = Object.keys(ondarreta.clips).length === 0;
+    renderOndarreta();
+  } catch {
+    // Bideorik gabe, zuzeneko kamerak berdin jarraitzen du.
+  }
+}
+
+ondarreta.toggle.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-view]');
+  if (!button) return;
+  ondarreta.view = button.dataset.view;
+  renderOndarreta();
+});
 
 surfButtons.forEach((button) => button.addEventListener('click', () => setSurfForecast(button.dataset.surfMode)));
 
 loadStatus();
+loadClips();
 setInterval(renderFreshness, 60_000);
 setInterval(loadStatus, REFRESH_EVERY);
+setInterval(loadClips, REFRESH_EVERY);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) loadStatus();
+  if (document.hidden) return;
+  loadStatus();
+  loadClips();
 });
