@@ -8,7 +8,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="assets/meteomario-icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="assets/meteomario-icon-180.png" />
-    <link rel="stylesheet" href="styles.css?v=eguraldia" />
+    <link rel="stylesheet" href="styles.css?v=iturriak" />
   </head>
   <body>
     <main class="dashboard">
@@ -19,6 +19,7 @@
           <img src="assets/meteomario-mosaic.png" alt="" />
         </div>
         <p class="updated" id="dashboard-updated">Azken eguneratzea kargatzen…</p>
+        <p class="stale-banner" id="stale-banner" role="status" hidden></p>
       </header>
 
       <section aria-labelledby="webcams-title">
@@ -38,8 +39,9 @@
         </div>
       </section>
 
-      <section aria-labelledby="mareas-title">
+      <section data-source="tides" data-name="Mareak" aria-labelledby="mareas-title">
         <div class="section-heading"><h2 id="mareas-title">Mareak</h2><span>Donostia</span></div>
+        <p class="source-status" hidden></p>
         <div class="capture-grid capture-grid--tides">
           <article class="capture-card"><img src="assets/captures/tide-status.png" alt="Marearen uneko egoera" /></article>
           <article class="capture-card capture-card--wide"><img src="assets/captures/tide-chart.png" alt="Eguneko mareen grafikoa sareta batekin" /></article>
@@ -47,12 +49,13 @@
         </div>
       </section>
 
-      <section aria-labelledby="windguru-title">
+      <section data-source="windguru" data-name="Windguru" aria-labelledby="windguru-title">
         <div class="section-heading"><h2 id="windguru-title">Haizea eta itsasoa</h2><span>Windguru · Zurriola</span></div>
+        <p class="source-status" hidden></p>
         <article class="capture-card capture-card--scroll"><img src="assets/captures/windguru.png" alt="Windgururen haizearen, olatuen eta mareen iragarpena" /></article>
       </section>
 
-      <section aria-labelledby="surf-title">
+      <section data-source="surfHourly" data-name="Surf-iragarpena" aria-labelledby="surf-title">
         <div class="section-heading section-heading--surf">
           <div><h2 id="surf-title">Surf-iragarpena</h2><span>Zurriola</span></div>
           <div class="surf-switch" role="group" aria-label="Surf-iragarpen mota">
@@ -60,25 +63,28 @@
             <button type="button" data-surf-mode="hourly" aria-pressed="true" class="is-active">Orduro</button>
           </div>
         </div>
+        <p class="source-status" hidden></p>
         <article class="capture-card capture-card--scroll"><img id="surf-forecast-image" src="assets/captures/surf-hourly.png" data-hourly="assets/captures/surf-hourly.png" data-six-day="assets/captures/surf-six-day.png" alt="Zurriolako orduz orduko surf-iragarpena" /></article>
       </section>
 
-      <section id="eguraldia-orduka" aria-labelledby="weather-hourly-title">
+      <section id="eguraldia-orduka" data-source="weatherHourly" data-name="Eguraldia orduz ordu" aria-labelledby="weather-hourly-title">
         <div class="section-heading"><h2 id="weather-hourly-title">Eguraldia orduz ordu</h2><span>Weather.com · °C</span></div>
+        <p class="source-status" hidden></p>
         <p class="scroll-hint">Irristatu alboetara ordu guztiak ikusteko.</p>
         <div class="capture-card capture-card--scroll" role="region" aria-labelledby="weather-hourly-title" tabindex="0">
           <img src="assets/captures/weather-hourly.png" alt="Donostiako orduz orduko tenperatura eta euri-probabilitatea" />
         </div>
       </section>
 
-      <section id="eguraldia-10-egun" aria-labelledby="weather-daily-title">
+      <section id="eguraldia-10-egun" data-source="weatherDaily" data-name="Eguneroko iragarpena" aria-labelledby="weather-daily-title">
         <div class="section-heading"><h2 id="weather-daily-title">Eguneroko iragarpena</h2><span>Weather.com · °C</span></div>
+        <p class="source-status" hidden></p>
         <div class="capture-card capture-card--scroll" role="region" aria-labelledby="weather-daily-title" tabindex="0">
           <img src="assets/captures/weather-ten-day.png" alt="Donostiako eguraldi-iragarpena egunez egun, tenperatura, euria eta haizea" />
         </div>
       </section>
     </main>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
-    <script src="app.js?v=eu"></script>
+    <script src="app.js?v=iturriak"></script>
   </body>
 </html>

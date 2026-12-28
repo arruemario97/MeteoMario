@@ -1,13 +1,23 @@
 import { chromium } from 'playwright';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 
-const captures = 'assets/captures';
+const output = 'assets/captures';
+const captures = 'assets/captures/.staging';
+const siteUrl = process.env.SITE_URL ?? 'https://arruemario97.github.io/MeteoMario/';
+const sourceTimeout = 120_000;
+const retryBudget = 6 * 60_000;
 const weatherUrl = 'https://weather.com/es-ES/es/gipuzkoa/city/san-sebastian';
 const browser = await chromium.launch({ headless: true, channel: 'chromium' });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
-await page.setExtraHTTPHeaders({ 'Accept-Language': 'es-ES,es;q=0.9' });
-await page.route('**://cmp.inmobi.com/**', (route) => route.abort());
-await page.route('**://securityannex.net/**', (route) => route.abort());
+// Página de la fuente que se está capturando; cada fuente estrena la suya.
+let page;
+
+async function newPage() {
+  const created = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+  await created.setExtraHTTPHeaders({ 'Accept-Language': 'es-ES,es;q=0.9' });
+  await created.route('**://cmp.inmobi.com/**', (route) => route.abort());
+  await created.route('**://securityannex.net/**', (route) => route.abort());
+  return created;
+}
 
 async function open(url) {
   let lastError;
@@ -238,27 +248,116 @@ async function captureCroppedElement(selector, filename, height) {
   }
 }
 
-try {
-  await mkdir(captures, { recursive: true });
-
+async function captureTides() {
   await page.setViewportSize({ width: 1200, height: 1000 });
   await open('https://tablademareas.com/es/guipuzcoa/san-sebastian');
   await capturePadded('#l_brujula_mareas >> xpath=..', 'tide-status.png', { top: 26, right: 0, bottom: 18, left: 22 });
   await captureTideChart();
   await captureLocator(page.locator('.grafico_estado_actual_fondo').filter({ hasText: 'coeficiente de mareas' }).first(), 'tide-coefficient.png');
+}
 
+async function captureWindguru() {
   await page.setViewportSize({ width: 3300, height: 1200 });
   await open('https://www.windguru.cz/48687');
   await capture('#tabid_0_content_div', 'windguru.png');
+}
 
+const surfForecast = 'https://es.surf-forecast.com/breaks/Zurriola-hondartza/forecasts/latest';
+
+async function captureSurf(url, filename) {
   await page.setViewportSize({ width: 1600, height: 1280 });
-  const surfForecast = 'https://es.surf-forecast.com/breaks/Zurriola-hondartza/forecasts/latest';
-  await captureSurfForecast(surfForecast, 'surf-hourly.png');
-  await captureSurfForecast(`${surfForecast}/six_day`, 'surf-six-day.png');
-  await captureWeatherHourly();
-  await captureWeatherDaily();
+  await captureSurfForecast(url, filename);
+}
 
-  await writeFile(`${captures}/status.json`, JSON.stringify({ updatedAt: new Date().toISOString() }));
+// Los identificadores coinciden con los atributos data-source de index.html.
+const sources = [
+  { id: 'tides', files: ['tide-status.png', 'tide-chart.png', 'tide-coefficient.png'], run: captureTides },
+  { id: 'windguru', files: ['windguru.png'], run: captureWindguru },
+  { id: 'surfHourly', files: ['surf-hourly.png'], run: () => captureSurf(surfForecast, 'surf-hourly.png') },
+  { id: 'surfSixDay', files: ['surf-six-day.png'], run: () => captureSurf(`${surfForecast}/six_day`, 'surf-six-day.png') },
+  { id: 'weatherHourly', files: ['weather-hourly.png'], run: captureWeatherHourly },
+  { id: 'weatherDaily', files: ['weather-ten-day.png'], run: captureWeatherDaily },
+];
+
+async function attempt(source) {
+  page = await newPage();
+  const current = page;
+  let timedOut = false;
+  // Cerrar la página interrumpe cualquier espera pendiente de esta fuente.
+  const timer = setTimeout(() => { timedOut = true; current.close().catch(() => {}); }, sourceTimeout);
+  try {
+    await source.run();
+  } catch (error) {
+    throw timedOut ? new Error(`Superados ${sourceTimeout / 1000} s`) : error;
+  } finally {
+    clearTimeout(timer);
+    await current.close().catch(() => {});
+  }
+  // Solo se sustituyen las imágenes cuando la fuente se ha capturado completa.
+  for (const file of source.files) await rename(`${captures}/${file}`, `${output}/${file}`);
+}
+
+async function fetchPublished(path) {
+  const url = new URL(`${output}/${path}`, siteUrl);
+  url.searchParams.set('t', Date.now());
+  let lastError;
+  for (let tries = 1; tries <= 3; tries += 1) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, tries * 1_000));
+    }
+  }
+  throw new Error(`No se pudo recuperar ${path} de la web publicada: ${lastError.message}`);
+}
+
+// Las capturas no se guardan en git: si una fuente falla se reutiliza lo ya publicado.
+// Un error de red aquí detiene la publicación, para no sustituir la web por otra incompleta.
+async function restorePublished(source, previous) {
+  const images = await Promise.all(source.files.map(fetchPublished));
+  if (images.some((image) => image === null)) return null;
+  await Promise.all(source.files.map((file, index) => writeFile(`${output}/${file}`, images[index])));
+  return previous?.sources?.[source.id]?.updatedAt ?? previous?.updatedAt ?? null;
+}
+
+const startedAt = Date.now();
+const results = {};
+const failed = [];
+
+try {
+  await rm(captures, { recursive: true, force: true });
+  await mkdir(captures, { recursive: true });
+
+  for (const source of sources) {
+    for (let tries = 1; tries <= 2; tries += 1) {
+      try {
+        await attempt(source);
+        results[source.id] = { updatedAt: new Date().toISOString(), ok: true };
+        console.log(`${source.id}: capturada.`);
+        break;
+      } catch (error) {
+        const retry = tries === 1 && Date.now() - startedAt < retryBudget;
+        console.log(`::warning title=${source.id}::${error.message.split('\n')[0]}${retry ? ' (se reintenta)' : ''}`);
+        if (!retry) { failed.push(source); break; }
+      }
+    }
+  }
 } finally {
   await browser.close();
+  await rm(captures, { recursive: true, force: true });
 }
+
+if (failed.length) {
+  const published = await fetchPublished('status.json');
+  const previous = published && JSON.parse(published.toString('utf8'));
+  for (const source of failed) {
+    results[source.id] = { updatedAt: await restorePublished(source, previous), ok: false };
+    console.log(`${source.id}: se mantiene la captura de ${results[source.id].updatedAt ?? '(ninguna)'}.`);
+  }
+}
+
+await writeFile(`${output}/status.json`, JSON.stringify({ updatedAt: new Date().toISOString(), sources: results }));

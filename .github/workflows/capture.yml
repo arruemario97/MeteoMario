@@ -1,19 +1,33 @@
 name: Actualizar condiciones de mar
 
+# GitHub retrasa horas los cron frecuentes, así que cada ejecución lanza la
+# siguiente a los 15 minutos (trabajo "siguiente"). El cron queda como red de
+# seguridad: si la cadena se corta, la vuelve a arrancar.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7,37 * * * *'
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+permissions: {}
 
 jobs:
-  capture:
+  publicar:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    outputs:
+      inicio: ${{ steps.inicio.outputs.segundos }}
     steps:
+      - id: inicio
+        run: echo "segundos=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -21,18 +35,50 @@ jobs:
       - run: npm install
       - run: npx playwright install --with-deps chromium
       - run: npm run capture
-      - name: Guardar las capturas actualizadas
+      - name: Preparar la web
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/captures
-          git diff --staged --quiet || git commit -m "Actualizar condiciones de mar"
-          git push
+          mkdir _site
+          cp -r index.html app.js styles.css manifest.webmanifest assets _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: .
+          path: _site
       - name: Esperar a que GitHub indexe el artefacto
         run: sleep 45
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  siguiente:
+    needs: publicar
+    # También tras un fallo: un error puntual no debe cortar la cadena.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+    # Un solo temporizador: la ejecución más reciente sustituye a la anterior.
+    concurrency:
+      group: siguiente
+      cancel-in-progress: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      INICIO: ${{ needs.publicar.outputs.inicio }}
+    steps:
+      - name: Evitar que GitHub desactive el cron por inactividad
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/capture.yml/enable" || true
+      - name: Esperar hasta completar 15 minutos
+        run: |
+          ahora=$(date +%s)
+          espera=$(( ${INICIO:-$ahora} + 900 - ahora ))
+          if [ "$espera" -lt 60 ]; then espera=60; fi
+          if [ "$espera" -gt 900 ]; then espera=900; fi
+          echo "Siguiente captura en $espera s"
+          sleep "$espera"
+      - name: Lanzar la siguiente captura
+        run: |
+          for intento in 1 2 3; do
+            gh workflow run capture.yml --ref main && exit 0
+            sleep 20
+          done
+          exit 1
