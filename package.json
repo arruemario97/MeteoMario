@@ -6,6 +6,9 @@
     "capture": "node scripts/capture.mjs",
     "test": "node --check scripts/capture.mjs && node --check scripts/clips.mjs && node --check app.js"
   },
+  "optionalDependencies": {
+    "ffmpeg-static": "^5.2.0"
+  },
   "devDependencies": {
     "playwright": "^1.56.0"
   }

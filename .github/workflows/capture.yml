@@ -35,9 +35,16 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - run: npx playwright install --with-deps chromium
-      - name: Instalar ffmpeg
-        run: command -v ffmpeg || sudo apt-get install -y --no-install-recommends ffmpeg || true
+      # Sin --with-deps: la imagen ya trae las bibliotecas de Chrome y apt se atasca a menudo.
+      - run: npx playwright install chromium
+        timeout-minutes: 6
+      - name: Comprobar ffmpeg
+        run: |
+          if node_modules/ffmpeg-static/ffmpeg -version > /dev/null; then
+            echo "FFMPEG=$PWD/node_modules/ffmpeg-static/ffmpeg" >> "$GITHUB_ENV"
+          else
+            sudo timeout -k 10 120 apt-get install -y --no-install-recommends ffmpeg || true
+          fi
       - name: Recoger la grabación de la cámara
         if: ${{ inputs.grabacion }}
         continue-on-error: true
@@ -89,8 +96,16 @@ jobs:
         continue-on-error: true
         with:
           node-version: 22
-      - name: Instalar ffmpeg
-        run: command -v ffmpeg || sudo apt-get install -y --no-install-recommends ffmpeg || true
+      - run: npm install
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Comprobar ffmpeg
+        run: |
+          if node_modules/ffmpeg-static/ffmpeg -version > /dev/null; then
+            echo "FFMPEG=$PWD/node_modules/ffmpeg-static/ffmpeg" >> "$GITHUB_ENV"
+          else
+            sudo timeout -k 10 120 apt-get install -y --no-install-recommends ffmpeg || true
+          fi
       - name: Grabar la cámara de Ondarreta
         continue-on-error: true
         timeout-minutes: 17
