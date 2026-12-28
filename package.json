@@ -4,7 +4,6 @@
   "version": "1.0.0",
   "scripts": {
     "capture": "node scripts/capture.mjs",
-    "clips": "node scripts/clips.mjs",
     "test": "node --check scripts/capture.mjs && node --check scripts/clips.mjs && node --check app.js"
   },
   "devDependencies": {

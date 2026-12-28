@@ -1,5 +1,5 @@
-// Graba una vuelta de la cámara de Ondarreta, recorta un fragmento de cada extremo
-// y lo une a los anteriores para formar los vídeos Tenis (izquierda) y Picoloro (derecha).
+// Graba la cámara de Ondarreta entre una actualización y la siguiente, recorta cada pase
+// por los extremos y forma los vídeos Tenis (izquierda) y Picoloro (derecha).
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,12 +11,13 @@ const run = promisify(execFile);
 const ffmpeg = process.env.FFMPEG ?? 'ffmpeg';
 const stream = 'https://58f14c0895a20.streamlock.net/camaramar/GIP_ondarreta_169.stream/';
 const output = 'assets/clips';
-// La vuelta dura unos 211 s; el margen asegura ver enteros los dos extremos.
-const recordFor = 245_000;
-const clipSeconds = 10;
+const recording = 'grabacion';
+// La cámara tarda unos 211 s en dar una vuelta. Se graba hasta GRABAR_HASTA (segundos Unix).
+const recordUntil = process.env.GRABAR_HASTA ? Number(process.env.GRABAR_HASTA) * 1_000 : Date.now() + 245_000;
+const clipSeconds = 12;
 const settleSeconds = 2;
 const maxClips = 5;
-const maxClipAge = 2 * 3_600_000;
+const maxClipAge = 45 * 60_000;
 const width = 96;
 const height = 54;
 const minScore = 0.35;
@@ -39,9 +40,8 @@ const entries = (playlist) => playlist.split('\n').map((line) => line.trim()).fi
 async function record(directory) {
   const segments = [];
   const seen = new Set();
-  const end = Date.now() + recordFor;
   let list = null;
-  while (Date.now() < end) {
+  while (Date.now() < recordUntil) {
     try {
       if (!list) {
         const master = new URL('playlist.m3u8', stream);
@@ -49,6 +49,8 @@ async function record(directory) {
       }
       for (const entry of entries(await (await get(list)).text())) {
         const number = Number(entry.match(/_(\d+)\.ts/)?.[1]);
+        // Si la emisión se reinicia, la numeración vuelve a empezar.
+        if (number < (segments.at(-1)?.number ?? 0) - 10) seen.clear();
         if (seen.has(number)) continue;
         const data = Buffer.from(await (await get(new URL(entry, list))).arrayBuffer());
         seen.add(number);
@@ -102,84 +104,79 @@ function outline(pixels) {
 
 const similarity = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 
-// Busca el último tramo en que la cámara está quieta en ese encuadre el tiempo suficiente.
-function findStay(sequence, references) {
+// Tramos en que la cámara está quieta en ese encuadre el tiempo suficiente.
+function findStays(sequence, references) {
   const needed = settleSeconds + clipSeconds + 1;
-  let best = null;
-  for (const reference of references) {
-    let start = null;
-    for (let i = 0; i <= sequence.length; i += 1) {
-      const matches = i < sequence.length && similarity(sequence[i], reference) >= minScore;
-      if (matches && start === null) start = i;
-      if (!matches && start !== null) {
-        if (i - start >= needed && (!best || start > best.start)) best = { start, length: i - start };
-        start = null;
-      }
+  const matches = sequence.map((frame) => references.some((reference) => similarity(frame, reference) >= minScore));
+  const stays = [];
+  let start = null;
+  for (let i = 0; i <= matches.length; i += 1) {
+    if (matches[i] && start === null) start = i;
+    if (!matches[i] && start !== null) {
+      if (i - start >= needed) stays.push({ start });
+      start = null;
     }
   }
-  return best;
+  return stays;
 }
 
-async function newClips(directory) {
-  const stretches = await record(directory);
-  const found = {};
+// "grabar": recorta todos los pases vistos y los deja en la carpeta grabacion/.
+async function recordClips(directory) {
   const references = {};
   for (const [view, files] of Object.entries(views)) {
     references[view] = (await Promise.all(files.map((file) => frames(join(import.meta.dirname, 'views', file), '')))).flat();
+    if (!references[view].length) throw new Error('Faltan imágenes de referencia');
   }
-  if (Object.values(references).some((list) => !list.length)) throw new Error('Faltan imágenes de referencia');
-  for (const { file, endedAt } of stretches) {
+  await rm(recording, { recursive: true, force: true });
+  await mkdir(recording, { recursive: true });
+  const found = Object.fromEntries(Object.keys(views).map((view) => [view, []]));
+  for (const { file, endedAt } of await record(directory)) {
     const sequence = await frames(file);
-    if (process.env.DEBUG_CLIPS) {
-      for (const view of Object.keys(views)) {
-        console.log(view, sequence.map((frame) => Math.max(...references[view].map((r) => similarity(frame, r))).toFixed(2)).join(' '));
+    // Todos los recortes salen de una sola lectura: saltar dentro del .ts no es exacto.
+    const cuts = [];
+    for (const view of Object.keys(views)) {
+      for (const stay of findStays(sequence, references[view]).slice(-maxClips)) {
+        const at = new Date(endedAt - (sequence.length - stay.start) * 1_000);
+        const name = `${view}-${at.getTime()}.mp4`;
+        cuts.push(
+          '-ss', String(stay.start + settleSeconds), '-t', String(clipSeconds),
+          '-an', '-vf', 'fps=15,scale=1280:720,format=yuv420p', '-c:v', 'libx264', '-preset', 'medium', '-crf', '27',
+          '-profile:v', 'high', '-g', '30', '-video_track_timescale', '15360', '-movflags', '+faststart', `${recording}/${name}`,
+        );
+        found[view].push({ file: name, at: at.toISOString() });
       }
     }
-    for (const view of Object.keys(views)) {
-      const stay = findStay(sequence, references[view]);
-      if (!stay) continue;
-      const at = new Date(endedAt - (sequence.length - stay.start) * 1_000);
-      const name = `${view}-${at.getTime()}.mp4`;
-      await run(ffmpeg, [
-        '-loglevel', 'error', '-y', '-i', file, '-ss', String(stay.start + settleSeconds), '-t', String(clipSeconds),
-        '-an', '-vf', 'fps=15,scale=1280:720,format=yuv420p', '-c:v', 'libx264', '-preset', 'medium', '-crf', '27',
-        '-profile:v', 'high', '-g', '30', '-video_track_timescale', '15360', '-movflags', '+faststart', `${output}/${name}`,
-      ]);
-      found[view] = { file: name, at: at.toISOString() };
-    }
+    if (cuts.length) await run(ffmpeg, ['-loglevel', 'error', '-y', '-i', file, ...cuts]);
   }
-  return found;
+  await writeFile(`${recording}/clips.json`, JSON.stringify(found));
+  for (const view of Object.keys(views)) console.log(`${view}: ${found[view].length} pases grabados.`);
 }
 
-const directory = await mkdtemp(join(tmpdir(), 'ondarreta-'));
-let fresh = {};
-try {
+// "publicar": une los pases nuevos a los ya publicados y conserva los últimos.
+async function publishClips(directory) {
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
-  try {
-    fresh = await newClips(directory);
-  } catch (error) {
-    console.log(`::warning title=Ondarreta::${error.message.split('\n')[0]}`);
-  }
-
+  const fresh = await readFile(`${recording}/clips.json`, 'utf8').then(JSON.parse).catch(() => ({}));
   const published = await fetchPublished(`${output}/clips.json`);
   const previous = published ? JSON.parse(published.toString('utf8')) : {};
   const manifest = {};
   for (const view of Object.keys(views)) {
-    let clips = previous[view]?.clips ?? [];
-    if (fresh[view]) {
-      clips = clips.filter(({ at }) => Date.now() - new Date(at) < maxClipAge).slice(1 - maxClips);
-    } else {
-      console.log(`::warning title=${view}::Sin fragmento nuevo; se mantienen los anteriores.`);
-    }
+    const added = fresh[view] ?? [];
+    let old = previous[view]?.clips ?? [];
+    if (added.length) old = old.filter(({ at }) => Date.now() - new Date(at) < maxClipAge);
+    else console.log(`::warning title=${view}::Sin pases nuevos; se mantienen los anteriores.`);
+    const names = new Set(added.map(({ file }) => file));
+    const selected = [...old.filter(({ file }) => !names.has(file)), ...added]
+      .sort((a, b) => a.at.localeCompare(b.at)).slice(-maxClips);
     const kept = [];
-    for (const clip of clips) {
-      const data = await fetchPublished(`${output}/${clip.file}`);
+    for (const clip of selected) {
+      const data = names.has(clip.file)
+        ? await readFile(`${recording}/${clip.file}`)
+        : await fetchPublished(`${output}/${clip.file}`);
       if (!data) continue;
       await writeFile(`${output}/${clip.file}`, data);
       kept.push(clip);
     }
-    if (fresh[view]) kept.push(fresh[view]);
     if (!kept.length) continue;
 
     const list = join(directory, `${view}.txt`);
@@ -198,6 +195,14 @@ try {
     console.log(`${view}: ${kept.length} fragmentos.`);
   }
   await writeFile(`${output}/clips.json`, JSON.stringify(manifest));
+}
+
+const modes = { grabar: recordClips, publicar: publishClips };
+const mode = modes[process.argv[2]];
+if (!mode) throw new Error('Uso: node scripts/clips.mjs grabar|publicar');
+const directory = await mkdtemp(join(tmpdir(), 'ondarreta-'));
+try {
+  await mode(directory);
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

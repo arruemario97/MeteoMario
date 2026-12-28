@@ -153,13 +153,17 @@ function renderOndarreta() {
   const last = new Date(selected.clips.at(-1).at);
   const url = new URL(`assets/clips/${selected.video}`, window.location.href);
   url.searchParams.set('updated', last.getTime());
-  if (ondarreta.clip.src !== url.href) {
+  const switched = ondarreta.shown !== ondarreta.view;
+  // Ikusten ari den bideoa ez da eteten: bertsio berria amaitzean kargatzen da.
+  if (ondarreta.clip.src !== url.href && (changed || switched || ondarreta.clip.ended)) {
     ondarreta.clip.src = url.href;
+    ondarreta.shown = ondarreta.view;
+    ondarreta.playing = selected.clips;
     playWebcam(ondarreta.clip);
-  } else if (changed) playWebcam(ondarreta.clip);
+  } else if (changed || ondarreta.clip.ended) playWebcam(ondarreta.clip);
   const time = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
-  const age = Date.now() - last.getTime();
-  ondarreta.caption.textContent = `Grabatutako zatiak: ${selected.clips.map(({ at }) => time.format(new Date(at))).join(' · ')} (azkena ${formatAge(age)})`;
+  const age = Date.now() - new Date(ondarreta.playing.at(-1).at).getTime();
+  ondarreta.caption.textContent = `Grabatutako zatiak: ${ondarreta.playing.map(({ at }) => time.format(new Date(at))).join(' · ')} (azkena ${formatAge(age)})`;
   ondarreta.caption.classList.toggle('is-old', age > STALE_AFTER);
 }
 
@@ -175,6 +179,7 @@ async function loadClips() {
   }
 }
 
+ondarreta.clip.addEventListener('ended', renderOndarreta);
 ondarreta.toggle.addEventListener('click', (event) => {
   const button = event.target.closest('button[data-view]');
   if (!button) return;

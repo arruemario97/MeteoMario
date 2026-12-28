@@ -1,12 +1,17 @@
 name: Actualizar condiciones de mar
 
 # GitHub retrasa horas los cron frecuentes, así que cada ejecución lanza la
-# siguiente a los 15 minutos (trabajo "siguiente"). El cron queda como red de
+# siguiente a los 15 minutos (trabajo "siguiente", que mientras espera graba
+# la cámara de Ondarreta). El cron queda como red de
 # seguridad: si la cadena se corta, la vuelve a arrancar.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      grabacion:
+        description: Ejecución que grabó la cámara (lo rellena la cadena automática)
+        required: false
   schedule:
     - cron: '7,37 * * * *'
 
@@ -17,17 +22,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
     concurrency:
       group: pages
       cancel-in-progress: false
-    outputs:
-      inicio: ${{ steps.inicio.outputs.segundos }}
     steps:
-      - id: inicio
-        run: echo "segundos=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -36,14 +38,17 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Instalar ffmpeg
         run: command -v ffmpeg || sudo apt-get install -y --no-install-recommends ffmpeg || true
-      - name: Capturar previsiones y grabar la cámara a la vez
-        run: |
-          npm run clips &
-          clips=$!
-          estado=0
-          npm run capture || estado=1
-          wait "$clips" || estado=1
-          exit "$estado"
+      - name: Recoger la grabación de la cámara
+        if: ${{ inputs.grabacion }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: grabacion
+          path: grabacion
+          run-id: ${{ inputs.grabacion }}
+          github-token: ${{ github.token }}
+      - run: npm run capture
+      - run: node scripts/clips.mjs publicar
       - name: Preparar la web
         run: |
           mkdir _site
@@ -57,14 +62,13 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v4
 
+  # Funciona en paralelo a "publicar", así que un fallo allí no corta la cadena.
   siguiente:
-    needs: publicar
-    # También tras un fallo: un error puntual no debe cortar la cadena.
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       actions: write
+      contents: read
     # Un solo temporizador: la ejecución más reciente sustituye a la anterior.
     concurrency:
       group: siguiente
@@ -72,22 +76,39 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      INICIO: ${{ needs.publicar.outputs.inicio }}
     steps:
+      - name: Anotar la hora de inicio
+        run: |
+          echo "INICIO=$(date +%s)" >> "$GITHUB_ENV"
+          echo "GRABAR_HASTA=$(( $(date +%s) + 805 ))" >> "$GITHUB_ENV"
       - name: Evitar que GitHub desactive el cron por inactividad
         run: gh api -X PUT "repos/$GH_REPO/actions/workflows/capture.yml/enable" || true
+      - uses: actions/checkout@v4
+        continue-on-error: true
+      - uses: actions/setup-node@v4
+        continue-on-error: true
+        with:
+          node-version: 22
+      - name: Instalar ffmpeg
+        run: command -v ffmpeg || sudo apt-get install -y --no-install-recommends ffmpeg || true
+      - name: Grabar la cámara de Ondarreta
+        continue-on-error: true
+        timeout-minutes: 17
+        run: node scripts/clips.mjs grabar
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: grabacion
+          path: grabacion
+          retention-days: 1
       - name: Esperar hasta completar 15 minutos
         run: |
-          ahora=$(date +%s)
-          espera=$(( ${INICIO:-$ahora} + 900 - ahora ))
-          if [ "$espera" -lt 60 ]; then espera=60; fi
-          if [ "$espera" -gt 900 ]; then espera=900; fi
-          echo "Siguiente captura en $espera s"
-          sleep "$espera"
+          espera=$(( INICIO + 900 - $(date +%s) ))
+          if [ "$espera" -gt 0 ]; then sleep "$espera"; fi
       - name: Lanzar la siguiente captura
         run: |
           for intento in 1 2 3; do
-            gh workflow run capture.yml --ref main && exit 0
+            gh workflow run capture.yml --ref main -f grabacion="$GITHUB_RUN_ID" && exit 0
             sleep 20
           done
           exit 1
