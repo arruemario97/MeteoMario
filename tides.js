@@ -9,12 +9,6 @@
   const zone = 'Europe/Madrid';
   const minute = 60_000;
   const limit = 2.6;
-  // Picoloron bainatzeko marea-tarte lehenetsia, metrotan. Bakoitzak bere gailuan alda dezake.
-  // Koefiziente ertaineko egunetan, itsasgora baino 4 h eta 2 h lehenagoko altueren batezbestekoa
-  // (2026ko abendua: −0,50 m eta +0,63 m); jaistean ere balio berak dira.
-  const defaultRange = [-0.5, 0.6];
-  const rangeKey = 'meteomario-picoloro';
-  let range = readRange();
   const levels = { bajo: 'baxua', medio: 'ertaina', alto: 'altua', 'muy alto': 'oso altua' };
   let days = [];
   let extremes = [];
@@ -22,14 +16,29 @@
   let pointed = null;
   let centred = null;
 
-  function readRange() {
+  // Bainatzeko marea-tarte lehenetsiak, metrotan. Bakoitzak bere gailuan alda ditzake.
+  // Koefiziente ertaineko egunetako batezbestekoak dira (2026ko abenduko taula):
+  //  - Picoloro: itsasgora baino 4 h eta 2 h lehenago (−0,50 eta +0,63 m); jaistean ere balio berak dira.
+  //  - Tenis: itsasgoraren aurreko eta ondorengo ordu eta erdia (+0,85 m baino gorago).
+  const spots = [
+    { id: 'tenis', initial: 'T', defaults: [0.85, limit] },
+    { id: 'picoloro', initial: 'P', defaults: [-0.5, 0.6] },
+  ];
+  for (const spot of spots) {
+    spot.key = `meteomario-${spot.id}`;
+    spot.nodes = {};
+    root.querySelectorAll(`[data-spot="${spot.id}"] [data-spot-part]`).forEach((node) => { spot.nodes[node.dataset.spotPart] = node; });
+    spot.range = readRange(spot);
+  }
+
+  function readRange(spot) {
     try {
-      const saved = JSON.parse(localStorage.getItem(rangeKey));
+      const saved = JSON.parse(localStorage.getItem(spot.key));
       if (Array.isArray(saved) && saved.length === 2 && saved.every(Number.isFinite) && saved[0] <= saved[1]) return saved;
     } catch {
       // Gordetakorik gabe, tarte lehenetsia.
     }
-    return [...defaultRange];
+    return [...spot.defaults];
   }
 
   const clock = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: zone });
@@ -37,7 +46,7 @@
   const parts = new Intl.DateTimeFormat('en-CA', {
     year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: zone,
   });
-  const height = (value) => `${Math.abs(value) < 0.05 ? '' : value < 0 ? '−' : '+'}${Math.abs(value).toFixed(1).replace('.', ',')} m`;
+  const height = (value, digits = 1) => `${Math.abs(value) < 0.05 ? '' : value < 0 ? '−' : '+'}${Math.abs(value).toFixed(digits).replace('.', ',')} m`;
 
   // Donostiako ordua -> une zehatza, udako ordua kontuan hartuta.
   function toTime(date, minutes) {
@@ -61,7 +70,7 @@
   }
 
   // Egunez (eguna argitu eta ilundu bitartean) altuera tartearen barruan dagoen uneak.
-  function swimWindows(day) {
+  function swimWindows(day, range) {
     const windows = [];
     const last = toTime(day.date, day.sunset);
     let open = null;
@@ -77,16 +86,21 @@
 
   const span = ([from, to]) => `${clock.format(from)}–${clock.format(to)}`;
 
-  function renderSwim(windows, now) {
-    part('windows').textContent = windows.length ? windows.map(span).join('  ·  ') : 'Egunez ez dago ordu egokirik';
+  function describeRange([low, high]) {
+    const exact = (value) => height(value, 2);
+    if (high >= limit) return low <= -limit ? 'edozein' : `${exact(low)} edo gehiago`;
+    return low <= -limit ? `${exact(high)} edo gutxiago` : `${exact(low)} – ${exact(high)}`;
+  }
+
+  function renderSwim({ nodes, range, windows }, now) {
+    nodes.windows.textContent = windows.length ? windows.map(span).join('  ·  ') : 'Egunez ez dago ordu egokirik';
     const current = windows.find(([from, to]) => now >= from && now <= to);
     const next = windows.find(([from]) => from > now);
-    part('swim-now').textContent = selected !== 0 ? '' :
+    nodes.now.textContent = selected !== 0 ? '' :
       current ? `✓ Orain egokia, ${clock.format(current[1])} arte` :
       next ? `Hurrengoa ${duration(next[0] - now)} barru` : windows.length ? 'Gaurkoak amaitu dira' : '';
-    part('range').textContent = `${height(range[0])} – ${height(range[1])}`;
-    part('min').value = range[0];
-    part('max').value = range[1];
+    nodes.range.textContent = describeRange(range);
+    [nodes.min.value, nodes.max.value] = range;
   }
 
   function svg(name, attributes = {}, text) {
@@ -129,11 +143,11 @@
     }));
   }
 
-  function renderChart(day, tides, windows, now) {
+  function renderChart(day, tides, now) {
     // Ordu guztiak irakurtzeko adinako zabalera; txikiagoan, alboetara irristatzen da.
     const width = Math.max(24 * 40 + 28, scroll.clientWidth);
-    const total = 300;
-    const box = { left: 14, right: width - 14, top: 34, bottom: total - 48 };
+    const total = 320;
+    const box = { left: 14, right: width - 14, top: 34, bottom: total - 68 };
     const start = toTime(day.date, 0);
     const end = toTime(shiftDay(day.date, 1), 0);
     const x = (time) => box.left + (time - start) / (end - start) * (box.right - box.left);
@@ -149,15 +163,19 @@
       scale.append(svg('text', { class: 'tide-axis', x: 18, y: y(value) + 4, 'text-anchor': 'end' }, String(value).replace('-', '−')));
     }
     part('scale').replaceChildren(scale);
-    for (const [from, to] of windows) {
-      const wide = x(to) - x(from);
-      graphic.append(svg('rect', { class: 'tide-window', x: x(from), y: box.top, width: wide, height: box.bottom - box.top }));
-      graphic.append(svg('rect', { class: 'tide-window-bar', x: x(from), y: box.bottom + 2, width: wide, height: 18, rx: 4 }));
-      if (wide > 74) graphic.append(svg('text', { class: 'tide-window-text', x: x(from) + wide / 2, y: box.bottom + 15, 'text-anchor': 'middle' }, span([from, to])));
-    }
-    for (const value of range) {
-      if (Math.abs(value) < limit) graphic.append(svg('line', { class: 'tide-limit', x1: box.left, x2: box.right, y1: y(value), y2: y(value) }));
-    }
+    spots.forEach(({ id, initial, range, windows }, row) => {
+      const top = box.bottom + 2 + row * 20;
+      scale.append(svg('text', { class: 'tide-axis', x: 18, y: top + 13, 'text-anchor': 'end' }, initial));
+      for (const [from, to] of windows) {
+        const wide = x(to) - x(from);
+        graphic.append(svg('rect', { class: `tide-window tide-window--${id}`, x: x(from), y: box.top, width: wide, height: box.bottom - box.top }));
+        graphic.append(svg('rect', { class: `tide-window--${id}`, x: x(from), y: top, width: wide, height: 18, rx: 4 }));
+        if (wide > 74) graphic.append(svg('text', { class: 'tide-window-text', x: x(from) + wide / 2, y: top + 13, 'text-anchor': 'middle' }, span([from, to])));
+      }
+      for (const value of range) {
+        if (Math.abs(value) < limit) graphic.append(svg('line', { class: 'tide-limit', x1: box.left, x2: box.right, y1: y(value), y2: y(value) }));
+      }
+    });
     for (let hour = 0; hour <= 24; hour += 1) {
       const at = hour === 24 ? end : toTime(day.date, hour * 60);
       graphic.append(svg('text', { class: 'tide-axis', x: x(at), y: total - 8, 'text-anchor': 'middle' }, `${hour}h`));
@@ -234,9 +252,11 @@
     const tides = extremes.filter(({ date }) => date === day.date);
     renderNow(now);
     renderDay(day, tides);
-    const windows = swimWindows(day);
-    renderSwim(windows, now);
-    renderChart(day, tides, windows, now);
+    for (const spot of spots) {
+      spot.windows = swimWindows(day, spot.range);
+      renderSwim(spot, now);
+    }
+    renderChart(day, tides, now);
   }
 
   async function load() {
@@ -273,24 +293,21 @@
     pointed = null;
     render();
   }));
-  function setRange(next) {
-    range = next;
-    try { localStorage.setItem(rangeKey, JSON.stringify(range)); } catch { /* Gorde gabe ere balio du. */ }
+  function setRange(spot, next) {
+    spot.range = next ?? [...spot.defaults];
+    try {
+      if (next) localStorage.setItem(spot.key, JSON.stringify(next));
+      else localStorage.removeItem(spot.key);
+    } catch {
+      // Gorde ezin bada ere, orri honetan balio du.
+    }
     render();
   }
-  part('min').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    setRange([value, Math.max(value, range[1])]);
-  });
-  part('max').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    setRange([Math.min(value, range[0]), value]);
-  });
-  part('reset').addEventListener('click', () => {
-    range = [...defaultRange];
-    try { localStorage.removeItem(rangeKey); } catch { /* Ez dago zer ezabatu. */ }
-    render();
-  });
+  for (const spot of spots) {
+    spot.nodes.min.addEventListener('input', ({ target }) => setRange(spot, [Number(target.value), Math.max(Number(target.value), spot.range[1])]));
+    spot.nodes.max.addEventListener('input', ({ target }) => setRange(spot, [Math.min(Number(target.value), spot.range[0]), Number(target.value)]));
+    spot.nodes.reset.addEventListener('click', () => setRange(spot, null));
+  }
   let width = 0;
   new ResizeObserver(() => {
     if (scroll.clientWidth === width) return;

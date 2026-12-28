@@ -52,19 +52,24 @@ h3 { font-size: 1rem; margin: 0 0 10px; }
 .tide-scale { flex: 0 0 26px; }
 .tide-scroll { flex: 1; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: #4d7590 transparent; }
 .tide-chart { cursor: crosshair; }
-.tide-swim { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 12px; padding: 10px 14px; border-left: 4px solid #3ddc97; border-radius: 8px; background: #3ddc971f; }
+.tide-card { --picoloro: #2fae78; --tenis: #e0703a; }
+.tide-swims { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.tide-swim { display: flex; flex-wrap: wrap; align-content: start; align-items: baseline; gap: 2px 12px; padding: 10px 14px; border-left: 4px solid var(--spot); border-radius: 8px; background: color-mix(in srgb, var(--spot) 16%, transparent); }
+.tide-swim--picoloro, .tide-range--picoloro { --spot: var(--picoloro); }
+.tide-swim--tenis, .tide-range--tenis { --spot: var(--tenis); }
 .tide-swim span { color: #c3d6e2; font-size: .8125rem; }
 .tide-swim span:first-child { flex-basis: 100%; }
 .tide-swim strong { font-size: 1.125rem; }
-.tide-window { fill: #3ddc97; opacity: .16; }
-.tide-window-bar { fill: #3ddc97; }
-.tide-window-text { fill: #06281a; font-size: 12px; font-weight: 700; }
+.tide-window { opacity: .2; }
+.tide-window--picoloro { fill: var(--picoloro); }
+.tide-window--tenis { fill: var(--tenis); }
+.tide-window-text { fill: #04140c; font-size: 12px; font-weight: 700; }
 .tide-limit { stroke: #a9c0d0; stroke-width: 1.5; stroke-dasharray: 6 4; }
 .tide-range { margin-top: 12px; font-size: .875rem; }
 .tide-range summary { cursor: pointer; color: #c3d6e2; }
 .tide-range summary span { color: #e9f6ff; font-weight: 700; }
 .tide-range label { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 12px; max-width: 460px; padding: 8px 0; }
-.tide-range input { width: 100%; accent-color: #3ddc97; }
+.tide-range input { width: 100%; accent-color: var(--spot); }
 .tide-range button { padding: 7px 14px; border: 1px solid #4d7590; border-radius: 999px; background: none; color: #e9f6ff; font: inherit; cursor: pointer; }
 .tide-plot svg { display: block; max-width: 100%; font-family: inherit; }
 .tide-daylight { fill: #ffffff12; }
