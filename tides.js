@@ -12,6 +12,7 @@
   const levels = { bajo: 'baxua', medio: 'ertaina', alto: 'altua', 'muy alto': 'oso altua' };
   let days = [];
   let extremes = [];
+  let waves = [];
   let selected = 0;
   let pointed = null;
   let centred = null;
@@ -19,10 +20,11 @@
   // Bainatzeko marea-tarte lehenetsiak, metrotan. Bakoitzak bere gailuan alda ditzake.
   // Koefiziente ertaineko egunetako batezbestekoak dira (2026ko abenduko taula):
   //  - Picoloro: itsasgora baino 4 h eta 2 h lehenago (−0,50 eta +0,63 m); jaistean ere balio berak dira.
+  // waves: olatuek gutxienez gainditu behar dutena (Surf-Forecast, Zurriola).
   //  - Tenis: itsasgoraren aurreko eta ondorengo ordu eta erdia (+0,85 m baino gorago).
   const spots = [
-    { id: 'tenis', initial: 'T', defaults: [0.85, limit] },
-    { id: 'picoloro', initial: 'P', defaults: [-0.5, 0.6] },
+    { id: 'tenis', initial: 'T', defaults: [0.85, limit], waves: { height: 1.6, energy: 1000 } },
+    { id: 'picoloro', initial: 'P', defaults: [-0.5, 0.6], waves: { height: 2, energy: 1000 } },
   ];
   for (const spot of spots) {
     spot.key = `meteomario-${spot.id}`;
@@ -69,19 +71,56 @@
     return from.height + (to.height - from.height) * (1 - Math.cos(Math.PI * progress)) / 2;
   }
 
-  // Egunez (eguna argitu eta ilundu bitartean) altuera tartearen barruan dagoen uneak.
-  function swimWindows(day, range) {
+  // Olatuen iragarpena 3 orduz behin dator; tarteko uneetan bi balioen artean kalkulatzen da.
+  function wavesAt(time) {
+    const next = waves.findIndex((wave) => wave.time >= time);
+    if (next < 0) return null;
+    const to = waves[next];
+    if (to.time === time) return to;
+    const from = waves[next - 1];
+    if (!from || to.time - from.time > 4 * 60 * minute) return null;
+    const progress = (time - from.time) / (to.time - from.time);
+    return {
+      height: from.height + (to.height - from.height) * progress,
+      energy: from.energy + (to.energy - from.energy) * progress,
+    };
+  }
+
+  // Egunez (eguna argitu eta ilundu bitartean) baldintza betetzen den tarteak.
+  function daylightWindows(day, isGood) {
     const windows = [];
     const last = toTime(day.date, day.sunset);
     let open = null;
     for (let time = toTime(day.date, day.sunrise); time <= last; time += minute) {
-      const level = levelAt(time);
-      const good = level !== null && level >= range[0] && level <= range[1];
+      const good = isGood(time);
       if (good && open) open[1] = time;
       else if (good) windows.push(open = [time, time]);
       else open = null;
     }
     return windows.filter(([from, to]) => to - from >= 10 * minute);
+  }
+
+  function updateSpot(spot, day) {
+    const tide = (time) => {
+      const level = levelAt(time);
+      return level !== null && level >= spot.range[0] && level <= spot.range[1];
+    };
+    const swell = (time) => {
+      const wave = wavesAt(time);
+      return wave !== null && wave.height > spot.waves.height && wave.energy > spot.waves.energy;
+    };
+    spot.tideWindows = daylightWindows(day, tide);
+    spot.windows = daylightWindows(day, (time) => tide(time) && swell(time));
+    // Marea egokia den bitarteko olatuak: azalpenerako.
+    spot.samples = [];
+    spot.missing = false;
+    for (const [from, to] of spot.tideWindows) {
+      for (let time = from; time <= to; time += 10 * minute) {
+        const wave = wavesAt(time);
+        if (wave) spot.samples.push(wave);
+        else spot.missing = true;
+      }
+    }
   }
 
   const span = ([from, to]) => `${clock.format(from)}–${clock.format(to)}`;
@@ -92,11 +131,27 @@
     return low <= -limit ? `${exact(high)} edo gutxiago` : `${exact(low)} – ${exact(high)}`;
   }
 
-  function renderSwim({ nodes, range, windows }, now) {
-    nodes.windows.textContent = windows.length ? windows.map(span).join('  ·  ') : 'Egunez ez dago ordu egokirik';
+  function describeWaves({ samples, missing, waves: needed }) {
+    const least = `behar dena: > ${String(needed.height).replace('.', ',')} m eta > ${needed.energy} kJ`;
+    if (!samples.length) return missing ? `⚠ Olatuen daturik ez: marea bakarrik (${least})` : `Olatuak, ${least}`;
+    const between = (key, digits, unit) => {
+      const values = samples.map((sample) => sample[key]);
+      const text = [Math.min(...values), Math.max(...values)].map((value) => value.toFixed(digits).replace('.', ','));
+      return `${text[0] === text[1] ? text[0] : text.join('–')} ${unit}`;
+    };
+    return `Olatuak marea egokian: ${between('height', 1, 'm')} · ${between('energy', 0, 'kJ')} (${least})`;
+  }
+
+  function renderSwim(spot, now) {
+    const { nodes, range, windows, tideWindows, samples } = spot;
+    nodes.windows.textContent = windows.length ? windows.map(span).join('  ·  ') :
+      !tideWindows.length ? 'Egunez ez dago marea egokirik' :
+      samples.length ? 'Ez dago olatu nahikorik' : tideWindows.map(span).join('  ·  ');
+    nodes.waves.textContent = describeWaves(spot);
     const current = windows.find(([from, to]) => now >= from && now <= to);
     const next = windows.find(([from]) => from > now);
-    nodes.now.textContent = selected !== 0 ? '' :
+    nodes.now.textContent = windows.length === 0 && samples.length ? `Marea egokia: ${tideWindows.map(span).join(' · ')}` :
+      selected !== 0 ? '' :
       current ? `✓ Orain egokia, ${clock.format(current[1])} arte` :
       next ? `Hurrengoa ${duration(next[0] - now)} barru` : windows.length ? 'Gaurkoak amaitu dira' : '';
     nodes.range.textContent = describeRange(range);
@@ -163,9 +218,12 @@
       scale.append(svg('text', { class: 'tide-axis', x: 18, y: y(value) + 4, 'text-anchor': 'end' }, String(value).replace('-', '−')));
     }
     part('scale').replaceChildren(scale);
-    spots.forEach(({ id, initial, range, windows }, row) => {
+    spots.forEach(({ id, initial, range, windows, tideWindows }, row) => {
       const top = box.bottom + 2 + row * 20;
       scale.append(svg('text', { class: 'tide-axis', x: 18, y: top + 13, 'text-anchor': 'end' }, initial));
+      for (const [from, to] of tideWindows) {
+        graphic.append(svg('rect', { class: `tide-window--${id} tide-window--partial`, x: x(from) + 1, y: top + 1, width: x(to) - x(from) - 2, height: 16, rx: 4 }));
+      }
       for (const [from, to] of windows) {
         const wide = x(to) - x(from);
         graphic.append(svg('rect', { class: `tide-window tide-window--${id}`, x: x(from), y: box.top, width: wide, height: box.bottom - box.top }));
@@ -253,22 +311,30 @@
     renderNow(now);
     renderDay(day, tides);
     for (const spot of spots) {
-      spot.windows = swimWindows(day, spot.range);
+      updateSpot(spot, day);
       renderSwim(spot, now);
     }
     renderChart(day, tides, now);
   }
 
   async function load() {
-    try {
-      const response = await fetch('assets/captures/tides.json', { cache: 'no-store' });
-      if (!response.ok) throw new Error();
-      days = (await response.json()).days;
-      extremes = days.flatMap(({ date, tides }) => tides.map(({ minutes, height: value, type }) =>
-        ({ date, type, height: value, time: toTime(date, minutes) }))).sort((a, b) => a.time - b.time);
-    } catch {
-      // Lehendik kargatutako ordutegiak baliozkoak dira oraindik.
-    }
+    const read = async (file) => {
+      const response = await fetch(`assets/captures/${file}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(file);
+      return response.json();
+    };
+    // Huts eginez gero, lehendik kargatutako datuak baliozkoak dira oraindik.
+    await Promise.all([
+      read('tides.json').then((data) => {
+        extremes = data.days.flatMap(({ date, tides }) => tides.map(({ minutes, height: value, type }) =>
+          ({ date, type, height: value, time: toTime(date, minutes) }))).sort((a, b) => a.time - b.time);
+        days = data.days;
+      }).catch(() => {}),
+      read('surf.json').then((data) => {
+        waves = data.waves.map(({ date, hour, height: value, energy }) =>
+          ({ time: toTime(date, hour * 60), height: value, energy })).sort((a, b) => a.time - b.time);
+      }).catch(() => {}),
+    ]);
     render();
   }
 

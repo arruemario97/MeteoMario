@@ -281,11 +281,27 @@ async function captureSurf(url, filename) {
   await captureSurfForecast(url, filename);
 }
 
+// Altura (m) y energía (kJ) cada 3 horas, para las franjas de Tenis y Picoloro.
+async function captureSurfHourly() {
+  await captureSurf(surfForecast, 'surf-hourly.png');
+  const waves = await page.locator('.forecast-table__table--content').first().evaluate((table) => {
+    const cells = (row) => [...table.querySelectorAll(`tr[data-row="${row}"] td`)];
+    const dates = cells('days').flatMap((cell) => Array(cell.colSpan).fill(cell.dataset.date));
+    const heights = cells('swell').map((cell) => parseFloat(cell.querySelector('.swell-icon__val')?.textContent));
+    const energies = cells('wave-energy').map((cell) => parseFloat(cell.textContent));
+    return cells('time').map((cell, i) => ({ date: dates[i], hour: Number(cell.dataset.hour), height: heights[i], energy: energies[i] }));
+  });
+  const valid = waves.filter(({ date, hour, height, energy }) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(date) && [hour, height, energy].every(Number.isFinite));
+  if (valid.length < 8) throw new Error('Surf-Forecast no trae la altura y la energía por horas');
+  await writeFile(`${captures}/surf.json`, JSON.stringify({ waves: valid }));
+}
+
 // Los identificadores coinciden con los atributos data-source de index.html.
 const sources = [
   { id: 'tides', files: ['tides.json'], run: captureTides },
   { id: 'windguru', files: ['windguru.png'], run: captureWindguru },
-  { id: 'surfHourly', files: ['surf-hourly.png'], run: () => captureSurf(surfForecast, 'surf-hourly.png') },
+  { id: 'surfHourly', files: ['surf-hourly.png', 'surf.json'], run: captureSurfHourly },
   { id: 'surfSixDay', files: ['surf-six-day.png'], run: () => captureSurf(`${surfForecast}/six_day`, 'surf-six-day.png') },
   { id: 'weatherHourly', files: ['weather-hourly.png'], run: captureWeatherHourly },
   { id: 'weatherDaily', files: ['weather-ten-day.png'], run: captureWeatherDaily },
@@ -313,8 +329,8 @@ async function attempt(source) {
 // Un error de red aquí detiene la publicación, para no sustituir la web por otra incompleta.
 async function restorePublished(source, previous) {
   const images = await Promise.all(source.files.map((file) => fetchPublished(`${output}/${file}`)));
-  if (images.some((image) => image === null)) return null;
-  await Promise.all(source.files.map((file, index) => writeFile(`${output}/${file}`, images[index])));
+  if (images.every((image) => image === null)) return null;
+  await Promise.all(source.files.map((file, index) => images[index] && writeFile(`${output}/${file}`, images[index])));
   return previous?.sources?.[source.id]?.updatedAt ?? previous?.updatedAt ?? null;
 }
 
