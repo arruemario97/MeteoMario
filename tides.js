@@ -10,7 +10,9 @@
   const minute = 60_000;
   const limit = 2.6;
   // Picoloron bainatzeko marea-tarte lehenetsia, metrotan. Bakoitzak bere gailuan alda dezake.
-  const defaultRange = [0, 2.6];
+  // Koefiziente ertaineko egunetan, itsasgora baino 4 h eta 2 h lehenagoko altueren batezbestekoa
+  // (2026ko abendua: −0,50 m eta +0,63 m); jaistean ere balio berak dira.
+  const defaultRange = [-0.5, 0.6];
   const rangeKey = 'meteomario-picoloro';
   let range = readRange();
   const levels = { bajo: 'baxua', medio: 'ertaina', alto: 'altua', 'muy alto': 'oso altua' };
