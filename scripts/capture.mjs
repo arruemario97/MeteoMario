@@ -45,19 +45,6 @@ async function captureLocator(target, filename) {
   await target.screenshot({ path: `${captures}/${filename}`, animations: 'disabled' });
 }
 
-async function captureTideChart() {
-  const chart = page.locator('#l_grafico_mareas').locator('..');
-  const grid = chart.locator('#grid_mareas');
-  await chart.waitFor({ state: 'visible' });
-  if (!(await grid.isVisible())) {
-    await page.waitForFunction(() => typeof gm !== 'undefined' && typeof gm.MostrarEsconderGrid === 'function');
-    await chart.dispatchEvent('click');
-  }
-  await grid.waitFor({ state: 'visible' });
-  await grid.locator('img').evaluate((image) => image.decode());
-  await captureLocator(chart, 'tide-chart.png');
-}
-
 async function captureClip(selector, filename, height) {
   const box = await page.locator(selector).first().boundingBox();
   if (!box) throw new Error(`No se pudo ver el bloque ${selector}`);
@@ -72,25 +59,6 @@ async function captureFixed(filename, y, height) {
   await page.screenshot({
     path: `${captures}/${filename}`,
     clip: { x: 0, y, width: 1440, height },
-    animations: 'disabled',
-  });
-}
-
-async function capturePadded(selector, filename, padding) {
-  const target = page.locator(selector).first();
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) throw new Error(`No se pudo ver el bloque ${selector}`);
-  const x = Math.max(0, box.x - padding.left);
-  const y = Math.max(0, box.y - padding.top);
-  await page.screenshot({
-    path: `${captures}/${filename}`,
-    clip: {
-      x,
-      y,
-      width: box.width + padding.left + padding.right,
-      height: box.height + padding.top + padding.bottom,
-    },
     animations: 'disabled',
   });
 }
@@ -248,12 +216,56 @@ async function captureCroppedElement(selector, filename, height) {
   }
 }
 
+// No se captura ninguna imagen: tides.js dibuja la gráfica con estos horarios.
 async function captureTides() {
-  await page.setViewportSize({ width: 1200, height: 1000 });
   await open('https://tablademareas.com/es/guipuzcoa/san-sebastian');
-  await capturePadded('#l_brujula_mareas >> xpath=..', 'tide-status.png', { top: 26, right: 0, bottom: 18, left: 22 });
-  await captureTideChart();
-  await captureLocator(page.locator('.grafico_estado_actual_fondo').filter({ hasText: 'coeficiente de mareas' }).first(), 'tide-coefficient.png');
+  const days = await page.evaluate(() => {
+    const minutes = (text) => {
+      const match = text?.match(/(\d{1,2}):(\d{2})/);
+      return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+    };
+    const found = new Map();
+    for (const row of document.querySelectorAll('tr.tabla_mareas_fila[onclick*="Day("]')) {
+      const date = row.getAttribute('onclick').match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+      const tides = [...row.querySelectorAll('.tabla_mareas_marea')].flatMap((cell) => {
+        const at = minutes(cell.querySelector('.tabla_mareas_marea_hora')?.textContent);
+        const height = parseFloat(cell.querySelector('.tabla_mareas_marea_altura_numero')?.textContent.replace(',', '.'));
+        if (at === null || !Number.isFinite(height)) return [];
+        return [{ minutes: at, height, type: cell.querySelector('.tabla_mareas_marea_pleamar') ? 'high' : 'low' }];
+      });
+      if (!date || !tides.length) continue;
+      const [, year, month, day] = date;
+      found.set(`${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`, {
+        sunrise: minutes(row.querySelector('.tabla_mareas_salida_puesta_sol_salida')?.textContent),
+        sunset: minutes(row.querySelector('.tabla_mareas_salida_puesta_sol_puesta')?.textContent),
+        coefficient: parseInt(row.querySelector('.tabla_mareas_coeficiente_numero')?.textContent, 10) || null,
+        level: row.querySelector('.tabla_mareas_coeficiente_altura')?.textContent.trim() ?? null,
+        tides,
+      });
+    }
+    // La gráfica de hoy añade la última marea de ayer y la primera de mañana, útiles a fin de mes.
+    const today = typeof JS_FECHA_ACTUAL === 'string' ? decodeURIComponent(JS_FECHA_ACTUAL).slice(0, 10) : null;
+    if (today && typeof gm !== 'undefined' && gm.mareas_x?.length > 2) {
+      const shift = (amount) => new Date(Date.parse(`${today}T12:00:00Z`) + amount * 86_400_000).toISOString().slice(0, 10);
+      const last = gm.mareas_x.length - 1;
+      for (const [index, date] of [[0, shift(-1)], [last, shift(1)]]) {
+        if (found.has(date)) continue;
+        const height = gm.mareas_y[index];
+        found.set(date, { partial: true, tides: [{ minutes: gm.mareas_x[index], height, type: height > gm.mareas_y[index ? index - 1 : 1] ? 'high' : 'low' }] });
+      }
+      if (found.has(today)) found.get(today).coefficientLater = gm.coef_medio || null;
+    }
+    return [...found].map(([date, day]) => ({ date, ...day })).sort((a, b) => a.date.localeCompare(b.date));
+  });
+
+  const madridDay = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Madrid' });
+  const today = madridDay.format(new Date());
+  const current = days.find(({ date }) => date === today);
+  if (!current || current.partial || current.tides.length < 3 || !current.sunrise || !current.sunset) {
+    throw new Error('La tabla de mareas no trae los horarios de hoy');
+  }
+  const from = madridDay.format(Date.now() - 2 * 86_400_000);
+  await writeFile(`${captures}/tides.json`, JSON.stringify({ days: days.filter(({ date }) => date >= from).slice(0, 12) }));
 }
 
 async function captureWindguru() {
@@ -271,7 +283,7 @@ async function captureSurf(url, filename) {
 
 // Los identificadores coinciden con los atributos data-source de index.html.
 const sources = [
-  { id: 'tides', files: ['tide-status.png', 'tide-chart.png', 'tide-coefficient.png'], run: captureTides },
+  { id: 'tides', files: ['tides.json'], run: captureTides },
   { id: 'windguru', files: ['windguru.png'], run: captureWindguru },
   { id: 'surfHourly', files: ['surf-hourly.png'], run: () => captureSurf(surfForecast, 'surf-hourly.png') },
   { id: 'surfSixDay', files: ['surf-six-day.png'], run: () => captureSurf(`${surfForecast}/six_day`, 'surf-six-day.png') },

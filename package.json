@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "scripts": {
     "capture": "node scripts/capture.mjs",
-    "test": "node --check scripts/capture.mjs && node --check scripts/clips.mjs && node --check app.js"
+    "test": "node --check scripts/capture.mjs && node --check scripts/clips.mjs && node --check app.js && node --check tides.js"
   },
   "optionalDependencies": {
     "ffmpeg-static": "^5.2.0"

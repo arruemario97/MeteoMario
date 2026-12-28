@@ -8,7 +8,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="assets/meteomario-icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="assets/meteomario-icon-180.png" />
-    <link rel="stylesheet" href="styles.css?v=ondarreta" />
+    <link rel="stylesheet" href="styles.css?v=mareak" />
   </head>
   <body>
     <main class="dashboard">
@@ -48,13 +48,29 @@
         </div>
       </section>
 
-      <section data-source="tides" data-name="Mareak" aria-labelledby="mareas-title">
-        <div class="section-heading"><h2 id="mareas-title">Mareak</h2><span>Donostia</span></div>
-        <p class="source-status" hidden></p>
-        <div class="capture-grid capture-grid--tides">
-          <article class="capture-card"><img src="assets/captures/tide-status.png" alt="Marearen uneko egoera" /></article>
-          <article class="capture-card capture-card--wide"><img src="assets/captures/tide-chart.png" alt="Eguneko mareen grafikoa sareta batekin" /></article>
-          <article class="capture-card capture-card--wide"><img src="assets/captures/tide-coefficient.png" alt="Marea-koefizientea" /></article>
+      <section id="tides" aria-labelledby="mareas-title">
+        <div class="section-heading section-heading--surf">
+          <div><h2 id="mareas-title">Mareak</h2><span>Donostia</span></div>
+          <div class="surf-switch" role="group" aria-label="Mareen eguna">
+            <button type="button" data-tide-day="0" aria-pressed="true" class="is-active">Gaur</button>
+            <button type="button" data-tide-day="1" aria-pressed="false">Bihar</button>
+          </div>
+        </div>
+        <p class="stale-banner" data-tide="note" hidden></p>
+        <div class="tide-card" data-tide="content" hidden>
+          <div class="tide-facts">
+            <div class="tide-current">
+              <span>Orain</span>
+              <strong data-tide="level"></strong>
+              <b data-tide="trend"></b>
+              <span data-tide="next"></span>
+            </div>
+            <div><span>Koefizientea</span><strong data-tide="coefficient"></strong><span data-tide="coefficient-level"></span></div>
+            <div><span>Eguzkia</span><strong data-tide="sun"></strong></div>
+          </div>
+          <div class="tide-chart" data-tide="chart" role="img" tabindex="0"></div>
+          <ul class="tide-list" data-tide="list"></ul>
+          <p class="tide-source">Altuera, itsasoaren batez besteko mailarekiko · Datuak: tablademareas.com</p>
         </div>
       </section>
 
@@ -95,5 +111,6 @@
     </main>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
     <script src="app.js?v=pasada"></script>
+    <script src="tides.js?v=mareak"></script>
   </body>
 </html>
